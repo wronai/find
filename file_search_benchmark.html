@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<title>File Search Benchmark — Python vs Rust</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0d1117; --surface: #161b22; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+    --rust: #f97316; --python: #3b82f6; --green: #10b981;
+    --red: #ef4444; --yellow: #f59e0b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  header { background: linear-gradient(135deg, #1a1f2e, #161b22); border-bottom: 1px solid var(--border); padding: 32px 40px; }
+  header h1 { font-size: 2rem; font-weight: 700; background: linear-gradient(90deg, var(--rust), var(--python)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  header p { color: var(--muted); margin-top: 8px; font-size: 0.95rem; }
+  .container { max-width: 1400px; margin: 0 auto; padding: 32px 24px; }
+  
+  .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 40px; }
+  .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+  .stat-card .label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+  .stat-card .value { font-size: 1.7rem; font-weight: 700; margin-top: 6px; }
+  .stat-card .sub { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+  .rust-color { color: var(--rust); }
+  .python-color { color: var(--python); }
+  .green-color { color: var(--green); }
+  .yellow-color { color: var(--yellow); }
+
+  .section { margin-bottom: 48px; }
+  .section h2 { font-size: 1.25rem; font-weight: 600; margin-bottom: 20px; padding-bottom: 10px; border-bottom: 1px solid var(--border); color: var(--accent); }
+
+  .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 32px; }
+  @media (max-width: 900px) { .charts-row { grid-template-columns: 1fr; } }
+  
+  .chart-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+  .chart-card h3 { font-size: 0.95rem; font-weight: 600; margin-bottom: 16px; color: var(--muted); }
+  .chart-wrapper { position: relative; height: 280px; }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  thead th { background: #1c2230; color: var(--muted); font-weight: 600; text-align: left; padding: 12px 16px; border-bottom: 2px solid var(--border); white-space: nowrap; }
+  tbody tr { border-bottom: 1px solid var(--border); transition: background 0.15s; }
+  tbody tr:hover { background: rgba(88,166,255,0.04); }
+  tbody td { padding: 12px 16px; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 0.78rem; font-weight: 600; }
+  .badge-rust { background: rgba(249,115,22,0.15); color: var(--rust); }
+  .badge-py { background: rgba(59,130,246,0.15); color: var(--python); }
+  .badge-best { background: rgba(16,185,129,0.15); color: var(--green); }
+  .num { font-family: 'Cascadia Code', 'Fira Code', monospace; }
+  .speedup { color: var(--green); font-weight: 700; }
+
+  .alert { background: rgba(88,166,255,0.08); border: 1px solid rgba(88,166,255,0.25); border-radius: 10px; padding: 16px 20px; margin-bottom: 24px; font-size: 0.9rem; line-height: 1.6; }
+  .alert strong { color: var(--accent); }
+
+  footer { text-align: center; color: var(--muted); font-size: 0.82rem; padding: 32px; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔍 File Search Benchmark</h1>
+  <p>Porównanie algorytmów wyszukiwania w plikach — Python vs Rust | 10,000 plików testowych</p>
+</header>
+
+<div class="container">
+
+  <div class="stats-grid">
+    <div class="stat-card">
+      <div class="label">Pliki testowe</div>
+      <div class="value green-color">10,000</div>
+      <div class="sub">10 tys. losowych plików .txt/.log/.md</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Python — build indeksu</div>
+      <div class="value python-color">7.69 s</div>
+      <div class="sub">RAM: 8,375 KB</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Rust — build indeksu</div>
+      <div class="value rust-color">3.62 s</div>
+      <div class="sub">RAM: 1,777 KB</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Najszybsze zapytanie</div>
+      <div class="value green-color">0.071 ms</div>
+      <div class="sub">Rust inverted index (µs-level)</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Speedup indeks vs naive</div>
+      <div class="value yellow-color">50846×</div>
+      <div class="sub">Rust: index vs naive scan</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Rust vs Python (index)</div>
+      <div class="value rust-color">10.5×</div>
+      <div class="sub">Rust inverted index szybszy</div>
+    </div>
+  </div>
+
+  <div class="alert">
+    <strong>💡 Wniosek kluczowy:</strong> Inverted index w pamięci RAM jest
+    <strong>34547×–50846×</strong>
+    szybszy od naiwnego skanowania dysku. Budowa indeksu (raz) kosztuje kilka sekund, 
+    ale każde kolejne wyszukiwanie trwa <strong>mikrosekundy</strong>.
+    To dokładnie mechanizm opisywany przez autora rozmowy jako „najszybsza wyszukiwarka na świecie".
+    Whoosh (BM25/TF-IDF) jest kompromisem — daje ranking trafności, ale wolniejszy niż surowy inverted index.
+  </div>
+
+  <!-- ── CHART 1: Log-scale comparison ────────────────────────────── -->
+  <div class="section">
+    <h2>📊 Czas wyszukiwania (ms) — skala logarytmiczna</h2>
+    <div class="charts-row">
+      <div class="chart-card">
+        <h3>🐍 Python — wszystkie metody</h3>
+        <div class="chart-wrapper"><canvas id="pyChart"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h3>🦀 Rust — wszystkie metody</h3>
+        <div class="chart-wrapper"><canvas id="rsChart"></canvas></div>
+      </div>
+    </div>
+    <div class="charts-row">
+      <div class="chart-card">
+        <h3>⚡ Inverted Index — Python vs Rust (ms)</h3>
+        <div class="chart-wrapper"><canvas id="cmpChart"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h3>🏗️ Czas budowy indeksu (sekundy)</h3>
+        <div class="chart-wrapper"><canvas id="buildChart"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── TABLE: Python ────────────────────────────────────────────── -->
+  <div class="section">
+    <h2>🐍 Python — szczegółowe wyniki (ms)</h2>
+    <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Query</th>
+          <th>Naive scan</th>
+          <th>ThreadPool</th>
+          <th>mmap scan</th>
+          <th>Inverted Index</th>
+          <th>Whoosh BM25</th>
+          <th>Speedup (index/naive)</th>
+        </tr>
+      </thead>
+      <tbody>
+        
+        <tr>
+          <td><code>konie</code></td>
+          <td class="num">6,927.3 ms</td>
+          <td class="num">6,299.1 ms</td>
+          <td class="num">8,894.0 ms</td>
+          <td class="num badge badge-best">0.664 ms</td>
+          <td class="num">114.3 ms</td>
+          <td class="speedup">10,432×</td>
+        </tr>
+        <tr>
+          <td><code>robot farma</code></td>
+          <td class="num">8,260.9 ms</td>
+          <td class="num">6,386.6 ms</td>
+          <td class="num">8,664.0 ms</td>
+          <td class="num badge badge-best">1.504 ms</td>
+          <td class="num">119.8 ms</td>
+          <td class="speedup">5,492×</td>
+        </tr>
+        <tr>
+          <td><code>embedding wektor</code></td>
+          <td class="num">7,615.4 ms</td>
+          <td class="num">6,272.2 ms</td>
+          <td class="num">8,240.0 ms</td>
+          <td class="num badge badge-best">0.827 ms</td>
+          <td class="num">129.4 ms</td>
+          <td class="speedup">9,214×</td>
+        </tr>
+        <tr>
+          <td><code>kernel linux</code></td>
+          <td class="num">7,725.5 ms</td>
+          <td class="num">6,113.4 ms</td>
+          <td class="num">8,488.9 ms</td>
+          <td class="num badge badge-best">0.877 ms</td>
+          <td class="num">120.2 ms</td>
+          <td class="speedup">8,811×</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <!-- ── TABLE: Rust ────────────────────────────────────────────────── -->
+  <div class="section">
+    <h2>🦀 Rust — szczegółowe wyniki (ms)</h2>
+    <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Query</th>
+          <th>Naive scan</th>
+          <th>Rayon parallel</th>
+          <th>mmap parallel</th>
+          <th>Inverted Index</th>
+          <th>Speedup (index/naive)</th>
+        </tr>
+      </thead>
+      <tbody>
+        
+        <tr>
+          <td><code>konie</code></td>
+          <td class="num">3,357.5 ms</td>
+          <td class="num">4,143.6 ms</td>
+          <td class="num">5,490.7 ms</td>
+          <td class="num badge badge-best">0.0917 ms</td>
+          <td class="speedup">36,609×</td>
+        </tr>
+        <tr>
+          <td><code>robot farma</code></td>
+          <td class="num">3,808.0 ms</td>
+          <td class="num">4,178.1 ms</td>
+          <td class="num">5,578.8 ms</td>
+          <td class="num badge badge-best">0.1102 ms</td>
+          <td class="speedup">34,547×</td>
+        </tr>
+        <tr>
+          <td><code>embedding wektor</code></td>
+          <td class="num">3,618.9 ms</td>
+          <td class="num">4,080.4 ms</td>
+          <td class="num">5,610.1 ms</td>
+          <td class="num badge badge-best">0.0712 ms</td>
+          <td class="speedup">50,846×</td>
+        </tr>
+        <tr>
+          <td><code>kernel linux</code></td>
+          <td class="num">3,734.6 ms</td>
+          <td class="num">3,896.1 ms</td>
+          <td class="num">5,659.6 ms</td>
+          <td class="num badge badge-best">0.0941 ms</td>
+          <td class="speedup">39,688×</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <!-- ── ALGO TABLE ───────────────────────────────────────────────── -->
+  <div class="section">
+    <h2>📚 Zastosowane algorytmy i struktury danych</h2>
+    <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Metoda</th><th>Język</th><th>Struktura danych</th><th>Złożoność</th><th>Biblioteka</th><th>Kiedy używać</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Naive scan</td><td><span class="badge badge-py">Python</span> <span class="badge badge-rust">Rust</span></td>
+          <td>Brak indeksu — read() + contains()</td><td>O(n·m)</td><td>stdlib</td>
+          <td>Jednorazowe zapytania, małe zbiory (&lt;100 plików)</td>
+        </tr>
+        <tr>
+          <td>ThreadPool / Rayon</td><td><span class="badge badge-py">Python</span> <span class="badge badge-rust">Rust</span></td>
+          <td>Brak indeksu — równoległy scan</td><td>O(n·m/p)</td><td>concurrent.futures / rayon</td>
+          <td>Gdy mamy wiele rdzeni i brak możliwości budowy indeksu</td>
+        </tr>
+        <tr>
+          <td>mmap scan</td><td><span class="badge badge-py">Python</span> <span class="badge badge-rust">Rust</span></td>
+          <td>Memory-mapped file — zero-copy byte search</td><td>O(n·m)</td><td>mmap / memmap2</td>
+          <td>Gdy pliki są duże i wielokrotnie czytane (hot in page cache)</td>
+        </tr>
+        <tr>
+          <td><strong>Inverted Index</strong></td><td><span class="badge badge-py">Python</span> <span class="badge badge-rust">Rust</span></td>
+          <td><strong>HashMap(token → SortedSet[file_id])</strong> + set intersection</td><td><strong>O(k)</strong> k=postings</td>
+          <td>dict+set / hashbrown FastMap</td>
+          <td><strong>Gdy wiele zapytań do tego samego zbioru plików</strong></td>
+        </tr>
+        <tr>
+          <td>Whoosh BM25</td><td><span class="badge badge-py">Python</span></td>
+          <td>Inverted index + TF-IDF scoring + Zstd compression</td><td>O(k·log k)</td><td>whoosh</td>
+          <td>Gdy potrzebujemy rankingu trafności (relevance scoring)</td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+</div>
+
+<footer>
+  Benchmark wygenerowany 2026-02-25 16:10 |
+  10 000 plików | Python 3.12 + Rust 1.75 | Ubuntu 24
+</footer>
+
+<script>
+const QUERIES = ["konie", "robot farma", "embedding wektor", "kernel linux"];
+const PY_NAIVE = [6927.257, 8260.905, 7615.427, 7725.513];
+const PY_THREAD = [6299.062, 6386.59, 6272.205, 6113.429];
+const PY_MMAP = [8894.013, 8664.037, 8240.045, 8488.878];
+const PY_INDEX = [0.664037, 1.504108, 0.826513, 0.876761];
+const PY_WHOOSH = [114.328, 119.794, 129.415, 120.172];
+const RS_NAIVE = [3357.49, 3807.984, 3618.886, 3734.606];
+const RS_PARALLEL = [4143.634, 4178.093, 4080.399, 3896.098];
+const RS_MMAP = [5490.695, 5578.77, 5610.087, 5659.634];
+const RS_INDEX = [0.091713, 0.110225, 0.071174, 0.094099];
+
+Chart.defaults.color = '#8b949e';
+Chart.defaults.borderColor = '#30363d';
+
+const logScale = {
+  type: 'logarithmic',
+  title: { display: true, text: 'ms (log scale)', color: '#8b949e' },
+  ticks: {
+    callback: v => v >= 1000 ? v/1000+'s' : v+'ms'
+  }
+};
+
+const linearScale = {
+  type: 'linear',
+  title: { display: true, text: 'ms', color: '#8b949e' },
+};
+
+function makeBar(ctx, labels, datasets, scaleType='log') {
+  return new Chart(ctx, {
+    type: 'bar',
+    data: { labels, datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, padding: 12 } } },
+      scales: {
+        x: { ticks: { maxRotation: 0 } },
+        y: scaleType === 'log' ? logScale : linearScale
+      }
+    }
+  });
+}
+
+// Python chart
+makeBar(document.getElementById('pyChart'), QUERIES, [
+  { label:'Naive', data:PY_NAIVE, backgroundColor:'rgba(239,68,68,0.7)' },
+  { label:'ThreadPool', data:PY_THREAD, backgroundColor:'rgba(245,158,11,0.7)' },
+  { label:'mmap', data:PY_MMAP, backgroundColor:'rgba(139,92,246,0.7)' },
+  { label:'Inverted Index', data:PY_INDEX, backgroundColor:'rgba(16,185,129,0.9)' },
+  { label:'Whoosh BM25', data:PY_WHOOSH, backgroundColor:'rgba(59,130,246,0.7)' },
+]);
+
+// Rust chart
+makeBar(document.getElementById('rsChart'), QUERIES, [
+  { label:'Naive', data:RS_NAIVE, backgroundColor:'rgba(239,68,68,0.7)' },
+  { label:'Rayon parallel', data:RS_PARALLEL, backgroundColor:'rgba(245,158,11,0.7)' },
+  { label:'mmap+Rayon', data:RS_MMAP, backgroundColor:'rgba(139,92,246,0.7)' },
+  { label:'Inverted Index', data:RS_INDEX, backgroundColor:'rgba(249,115,22,0.9)' },
+]);
+
+// Comparison chart
+makeBar(document.getElementById('cmpChart'), QUERIES, [
+  { label:'Python Index', data:PY_INDEX, backgroundColor:'rgba(59,130,246,0.8)' },
+  { label:'Rust Index', data:RS_INDEX, backgroundColor:'rgba(249,115,22,0.8)' },
+], 'log');
+
+// Build time chart
+new Chart(document.getElementById('buildChart'), {
+  type: 'bar',
+  data: {
+    labels: ['Python\nInverted Index', 'Python\nWhoosh BM25', 'Rust\nInverted Index'],
+    datasets: [{
+      label: 'Build time (s)',
+      data: [7.69, 14.24, 3.62],
+      backgroundColor: ['rgba(59,130,246,0.8)', 'rgba(59,130,246,0.5)', 'rgba(249,115,22,0.8)'],
+      borderRadius: 6,
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { display: false } },
+    scales: {
+      y: { title: { display: true, text: 'sekundy', color: '#8b949e' } }
+    }
+  }
+});
+</script>
+</body>
+</html>
