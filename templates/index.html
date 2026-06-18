@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>File Search Benchmark — Python vs Rust</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0d1117; --surface: #161b22; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+    --rust: #f97316; --python: #3b82f6; --green: #10b981;
+    --red: #ef4444; --yellow: #f59e0b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  header { background: linear-gradient(135deg, #1a1f2e, #161b22); border-bottom: 1px solid var(--border); padding: 32px 40px; }
+  header h1 { font-size: 2rem; font-weight: 700; background: linear-gradient(90deg, var(--rust), var(--python)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  header p { color: var(--muted); margin-top: 8px; font-size: 0.95rem; }
+  .container { max-width: 1400px; margin: 0 auto; padding: 32px 24px; }
+  
+  .controls { display: flex; gap: 12px; margin-bottom: 24px; }
+  .btn { padding: 10px 20px; border-radius: 8px; border: none; font-weight: 600; cursor: pointer; transition: all 0.2s; }
+  .btn-primary { background: var(--accent); color: white; }
+  .btn-primary:hover { background: #4090e0; }
+  .btn-secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+  .btn-secondary:hover { background: #1f2937; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  
+  .loading { text-align: center; padding: 40px; color: var(--muted); }
+  .error { background: rgba(239,68,68,0.1); border: 1px solid var(--red); border-radius: 8px; padding: 16px; color: var(--red); margin-bottom: 20px; }
+  
+  .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 40px; }
+  .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+  .stat-card .label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+  .stat-card .value { font-size: 1.7rem; font-weight: 700; margin-top: 6px; }
+  .stat-card .sub { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+  .rust-color { color: var(--rust); }
+  .python-color { color: var(--python); }
+  .green-color { color: var(--green); }
+  .yellow-color { color: var(--yellow); }
+
+  .section { margin-bottom: 48px; }
+  .section h2 { font-size: 1.25rem; font-weight: 600; margin-bottom: 20px; padding-bottom: 10px; border-bottom: 1px solid var(--border); color: var(--accent); }
+
+  .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 32px; }
+  @media (max-width: 900px) { .charts-row { grid-template-columns: 1fr; } }
+  
+  .chart-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+  .chart-card h3 { font-size: 0.95rem; font-weight: 600; margin-bottom: 16px; color: var(--muted); }
+  .chart-wrapper { position: relative; height: 280px; }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  thead th { background: #1c2230; color: var(--muted); font-weight: 600; text-align: left; padding: 12px 16px; border-bottom: 2px solid var(--border); white-space: nowrap; }
+  tbody tr { border-bottom: 1px solid var(--border); transition: background 0.15s; }
+  tbody tr:hover { background: rgba(88,166,255,0.04); }
+  tbody td { padding: 12px 16px; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 0.78rem; font-weight: 600; }
+  .badge-rust { background: rgba(249,115,22,0.15); color: var(--rust); }
+  .badge-py { background: rgba(59,130,246,0.15); color: var(--python); }
+  .badge-best { background: rgba(16,185,129,0.15); color: var(--green); }
+  .num { font-family: 'Cascadia Code', 'Fira Code', monospace; }
+  .speedup { color: var(--green); font-weight: 700; }
+
+  .alert { background: rgba(88,166,255,0.08); border: 1px solid rgba(88,166,255,0.25); border-radius: 10px; padding: 16px 20px; margin-bottom: 24px; font-size: 0.9rem; line-height: 1.6; }
+  .alert strong { color: var(--accent); }
+
+  footer { text-align: center; color: var(--muted); font-size: 0.82rem; padding: 32px; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔍 File Search Benchmark</h1>
+  <p>Porównanie algorytmów wyszukiwania w plikach — Python vs Rust</p>
+</header>
+
+<div class="container">
+
+  <div class="controls">
+    <button class="btn btn-primary" id="runBenchmark" onclick="runBenchmark()">
+      ▶️ Uruchom Benchmark
+    </button>
+    <button class="btn btn-secondary" onclick="loadResults()">
+      🔄 Odśwież dane
+    </button>
+  </div>
+
+  <div id="errorContainer"></div>
+
+  <div id="loading" class="loading">Ładowanie danych...</div>
+
+  <div id="content" style="display: none;">
+    <div class="stats-grid" id="statsGrid">
+    </div>
+
+    <div class="alert" id="conclusion">
+    </div>
+
+    <div class="section">
+      <h2>📊 Czas wyszukiwania (ms) — skala logarytmiczna</h2>
+      <div class="charts-row">
+        <div class="chart-card">
+          <h3>🐍 Python — wszystkie metody</h3>
+          <div class="chart-wrapper"><canvas id="pyChart"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <h3>🦀 Rust — wszystkie metody</h3>
+          <div class="chart-wrapper"><canvas id="rsChart"></canvas></div>
+        </div>
+      </div>
+      <div class="charts-row">
+        <div class="chart-card">
+          <h3>⚡ Inverted Index — Python vs Rust (ms)</h3>
+          <div class="chart-wrapper"><canvas id="cmpChart"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <h3>🏗️ Czas budowy indeksu (sekundy)</h3>
+          <div class="chart-wrapper"><canvas id="buildChart"></canvas></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>🐍 Python — szczegółowe wyniki (ms)</h2>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Query</th>
+            <th>Naive scan</th>
+            <th>ThreadPool</th>
+            <th>mmap scan</th>
+            <th>Inverted Index</th>
+            <th>Whoosh BM25</th>
+            <th>Speedup (index/naive)</th>
+          </tr>
+        </thead>
+        <tbody id="pythonTableBody">
+        </tbody>
+      </table>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>🦀 Rust — szczegółowe wyniki (ms)</h2>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Query</th>
+            <th>Naive scan</th>
+            <th>Rayon parallel</th>
+            <th>mmap parallel</th>
+            <th>Inverted Index</th>
+            <th>Speedup (index/naive)</th>
+          </tr>
+        </thead>
+        <tbody id="rustTableBody">
+        </tbody>
+      </table>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>📚 Zastosowane algorytmy i struktury danych</h2>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Metoda</th><th>Język</th><th>Struktura danych</th><th>Złożoność</th><th>Biblioteka</th><th>Kiedy używać</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Naive scan</td><td><span class="badge badge-py">Python</span> <span class="badge badge-rust">Rust</span></td>
+            <td>Brak indeksu — read() + contains()</td><td>O(n·m)</td><td>stdlib</td>
+            <td>Jednorazowe zapytania, małe zbiory (<100 plików)</td>
+          </tr>
+          <tr>
+            <td>ThreadPool / Rayon</td><td><span class="badge badge-py">Python</span> <span class="badge badge-rust">Rust</span></td>
+            <td>Brak indeksu — równoległy scan</td><td>O(n·m/p)</td><td>concurrent.futures / rayon</td>
+            <td>Gdy mamy wiele rdzeni i brak możliwości budowy indeksu</td>
+          </tr>
+          <tr>
+            <td>mmap scan</td><td><span class="badge badge-py">Python</span> <span class="badge badge-rust">Rust</span></td>
+            <td>Memory-mapped file — zero-copy byte search</td><td>O(n·m)</td><td>mmap / memmap2</td>
+            <td>Gdy pliki są duże i wielokrotnie czytane (hot in page cache)</td>
+          </tr>
+          <tr>
+            <td><strong>Inverted Index</strong></td><td><span class="badge badge-py">Python</span> <span class="badge badge-rust">Rust</span></td>
+            <td><strong>HashMap(token → SortedSet[file_id])</strong> + set intersection</td><td><strong>O(k)</strong> k=postings</td><td>dict+set / hashbrown FastMap</td>
+            <td><strong>Gdy wiele zapytań do tego samego zbioru plików</strong></td>
+          </tr>
+          <tr>
+            <td>Whoosh BM25</td><td><span class="badge badge-py">Python</span></td>
+            <td>Inverted index + TF-IDF scoring + Zstd compression</td><td>O(k·log k)</td><td>whoosh</td>
+            <td>Gdy potrzebujemy rankingu trafności (relevance scoring)</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+
+  </div>
+
+</div>
+
+<footer>
+  Benchmark | Python 3.12 + Rust 1.75 | Ubuntu 24
+</footer>
+
+<script>
+let benchmarkData = null;
+let charts = {};
+
+async function loadResults() {
+  const loading = document.getElementById('loading');
+  const content = document.getElementById('content');
+  const errorContainer = document.getElementById('errorContainer');
+  
+  loading.style.display = 'block';
+  content.style.display = 'none';
+  errorContainer.innerHTML = '';
+  
+  try {
+    const response = await fetch('/api/results');
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    benchmarkData = await response.json();
+    renderBenchmark(benchmarkData);
+    loading.style.display = 'none';
+    content.style.display = 'block';
+  } catch (error) {
+    errorContainer.innerHTML = `<div class="error">Błąd ładowania danych: ${error.message}</div>`;
+    loading.style.display = 'none';
+  }
+}
+
+async function runBenchmark() {
+  const btn = document.getElementById('runBenchmark');
+  btn.disabled = true;
+  btn.textContent = '⏳ Uruchamianie...';
+  
+  try {
+    const response = await fetch('/api/benchmark/run', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({language: 'python'})
+    });
+    
+    const result = await response.json();
+    if (result.success) {
+      await loadResults();
+    } else {
+      document.getElementById('errorContainer').innerHTML = 
+        `<div class="error">Błąd: ${result.error}</div>`;
+    }
+  } catch (error) {
+    document.getElementById('errorContainer').innerHTML = 
+      `<div class="error">Błąd: ${error.message}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '▶️ Uruchom Benchmark';
+  }
+}
+
+function renderBenchmark(data) {
+  const py = data.python;
+  const rs = data.rust;
+  
+  const pyIndex = py.results[0]?.index_ms || 0;
+  const rsIndex = rs.results[0]?.index_ms || 0;
+  const speedup = py.results[0]?.naive_ms / pyIndex || 0;
+  const rustSpeedup = rs.results[0]?.naive_ms / rsIndex || 0;
+  
+  document.getElementById('statsGrid').innerHTML = `
+    <div class="stat-card">
+      <div class="label">Pliki testowe</div>
+      <div class="value green-color">${py.total_files || 0}</div>
+      <div class="sub">${py.total_files ? 'plików .txt/.log/.md' : ''}</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Python — build indeksu</div>
+      <div class="value python-color">${(py.index_build_ms / 1000).toFixed(2)} s</div>
+      <div class="sub">RAM: ${py.index_ram_kb || 0} KB</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Rust — build indeksu</div>
+      <div class="value rust-color">${(rs.index_build_ms / 1000).toFixed(2)} s</div>
+      <div class="sub">RAM: ${rs.index_ram_kb || 0} KB</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Najszybsze zapytanie</div>
+      <div class="value green-color">${rsIndex.toFixed(3)} ms</div>
+      <div class="sub">Rust inverted index (µs-level)</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Speedup indeks vs naive</div>
+      <div class="value yellow-color">${rustSpeedup.toFixed(0)}×</div>
+      <div class="sub">Rust: index vs naive scan</div>
+    </div>
+    <div class="stat-card">
+      <div class="label">Rust vs Python (index)</div>
+      <div class="value rust-color">${(pyIndex / rsIndex).toFixed(1)}×</div>
+      <div class="sub">Rust inverted index szybszy</div>
+    </div>
+  `;
+  
+  document.getElementById('conclusion').innerHTML = `
+    <strong>💡 Wniosek kluczowy:</strong> Inverted index w pamięci RAM jest
+    <strong>${rustSpeedup.toFixed(0)}×–${speedup.toFixed(0)}×</strong>
+    szybszy od naiwnego skanowania dysku. Budowa indeksu (raz) kosztuje kilka sekund, 
+    ale każde kolejne wyszukiwanie trwa <strong>mikrosekundy</strong>.
+  `;
+  
+  const pyTableBody = document.getElementById('pythonTableBody');
+  pyTableBody.innerHTML = py.results.map(r => `
+    <tr>
+      <td><code>${r.query}</code></td>
+      <td class="num">${r.naive_ms.toFixed(1)} ms</td>
+      <td class="num">${r.thread_ms?.toFixed(1) || '-'} ms</td>
+      <td class="num">${r.mmap_ms?.toFixed(1) || '-'} ms</td>
+      <td class="num badge badge-best">${r.index_ms.toFixed(3)} ms</td>
+      <td class="num">${r.whoosh_ms?.toFixed(1) || '-'} ms</td>
+      <td class="speedup">${(r.naive_ms / r.index_ms).toFixed(0)}×</td>
+    </tr>
+  `).join('');
+  
+  const rsTableBody = document.getElementById('rustTableBody');
+  rsTableBody.innerHTML = rs.results.map(r => `
+    <tr>
+      <td><code>${r.query}</code></td>
+      <td class="num">${r.naive_ms.toFixed(1)} ms</td>
+      <td class="num">${r.parallel_ms?.toFixed(1) || '-'} ms</td>
+      <td class="num">${r.mmap_ms?.toFixed(1) || '-'} ms</td>
+      <td class="num badge badge-best">${r.index_ms.toFixed(3)} ms</td>
+      <td class="speedup">${(r.naive_ms / r.index_ms).toFixed(0)}×</td>
+    </tr>
+  `).join('');
+  
+  Object.values(charts).forEach(chart => chart?.destroy());
+  
+  const queries = py.results.map(r => r.query);
+  const PY_NAIVE = py.results.map(r => r.naive_ms);
+  const PY_THREAD = py.results.map(r => r.thread_ms || 0);
+  const PY_MMAP = py.results.map(r => r.mmap_ms || 0);
+  const PY_INDEX = py.results.map(r => r.index_ms);
+  const PY_WHOOSH = py.results.map(r => r.whoosh_ms || 0);
+  
+  const RS_NAIVE = rs.results.map(r => r.naive_ms);
+  const RS_PARALLEL = rs.results.map(r => r.parallel_ms || 0);
+  const RS_MMAP = rs.results.map(r => r.mmap_ms || 0);
+  const RS_INDEX = rs.results.map(r => r.index_ms);
+  
+  Chart.defaults.color = '#8b949e';
+  Chart.defaults.borderColor = '#30363d';
+  
+  const logScale = {
+    type: 'logarithmic',
+    title: { display: true, text: 'ms (log scale)', color: '#8b949e' },
+    ticks: { callback: v => v >= 1000 ? v/1000+'s' : v+'ms' }
+  };
+  
+  function makeBar(ctx, datasets, scaleType='log') {
+    return new Chart(ctx, {
+      type: 'bar',
+      data: { labels: queries, datasets },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, padding: 12 } } },
+        scales: {
+          x: { ticks: { maxRotation: 0 } },
+          y: scaleType === 'log' ? logScale : { type: 'linear', title: { display: true, text: 'ms', color: '#8b949e' } }
+        }
+      }
+    });
+  }
+  
+  charts.pyChart = makeBar(document.getElementById('pyChart'), [
+    { label:'Naive', data:PY_NAIVE, backgroundColor:'rgba(239,68,68,0.7)' },
+    { label:'ThreadPool', data:PY_THREAD, backgroundColor:'rgba(245,158,11,0.7)' },
+    { label:'mmap', data:PY_MMAP, backgroundColor:'rgba(139,92,246,0.7)' },
+    { label:'Inverted Index', data:PY_INDEX, backgroundColor:'rgba(16,185,129,0.9)' },
+    { label:'Whoosh BM25', data:PY_WHOOSH, backgroundColor:'rgba(59,130,246,0.7)' },
+  ]);
+  
+  charts.rsChart = makeBar(document.getElementById('rsChart'), [
+    { label:'Naive', data:RS_NAIVE, backgroundColor:'rgba(239,68,68,0.7)' },
+    { label:'Rayon parallel', data:RS_PARALLEL, backgroundColor:'rgba(245,158,11,0.7)' },
+    { label:'mmap+Rayon', data:RS_MMAP, backgroundColor:'rgba(139,92,246,0.7)' },
+    { label:'Inverted Index', data:RS_INDEX, backgroundColor:'rgba(249,115,22,0.9)' },
+  ]);
+  
+  charts.cmpChart = makeBar(document.getElementById('cmpChart'), [
+    { label:'Python Index', data:PY_INDEX, backgroundColor:'rgba(59,130,246,0.8)' },
+    { label:'Rust Index', data:RS_INDEX, backgroundColor:'rgba(249,115,22,0.8)' },
+  ], 'log');
+  
+  charts.buildChart = new Chart(document.getElementById('buildChart'), {
+    type: 'bar',
+    data: {
+      labels: ['Python\nInverted Index', 'Python\nWhoosh BM25', 'Rust\nInverted Index'],
+      datasets: [{
+        label: 'Build time (s)',
+        data: [(py.index_build_ms/1000).toFixed(2), (py.whoosh_build_ms/1000).toFixed(2), (rs.index_build_ms/1000).toFixed(2)],
+        backgroundColor: ['rgba(59,130,246,0.8)', 'rgba(59,130,246,0.5)', 'rgba(249,115,22,0.8)'],
+        borderRadius: 6,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        y: { title: { display: true, text: 'sekundy', color: '#8b949e' } }
+      }
+    }
+  });
+}
+
+document.addEventListener('DOMContentLoaded', loadResults);
+</script>
+</body>
+</html>
